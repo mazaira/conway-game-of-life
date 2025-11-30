@@ -1,0 +1,137 @@
+<!-- public/index.html -->
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <title>Conway's Toroidal Game of Life – (Sinatra backend)</title>
+        <style>
+            body {
+                font-family: Arial, Helvetica, sans-serif;
+                margin: 1rem;
+            }
+            #grid {
+                display: grid;
+                gap: 1px;
+                background: #777;
+            }
+            .cell {
+                width: 20px;
+                height: 20px;
+                background: #fff; /* dead */
+            }
+            .cell.alive {
+                background: #2c3e50;
+            } /* live */
+            button {
+                margin-right: 0.5rem;
+            }
+        </style>
+    </head>
+    <body>
+        <h1>Conway's Toroidal Game of Life – (Sinatra backend)</h1>
+
+        <div>
+            <button id="randomBtn">Randomise</button>
+            <button id="stepBtn">Next generation</button>
+            <span>Generation: <span id="gen">0</span></span>
+        </div>
+
+        <div id="grid"></div>
+
+        <script>
+            /* --------------------------------------------------------------
+   Configuration – must match the defaults used in LifeEngine
+   -------------------------------------------------------------- */
+            const ROWS = 30; // will be overridden by whatever the server sends
+            const COLS = 50;
+
+            /* --------------------------------------------------------------
+   DOM helpers
+   -------------------------------------------------------------- */
+            const gridEl = document.getElementById("grid");
+            const genEl = document.getElementById("gen");
+
+            /* Build the empty grid (once) – we keep a div per cell */
+            function buildGrid(rows, cols) {
+                gridEl.style.gridTemplateRows = `repeat(${rows}, auto)`;
+                gridEl.style.gridTemplateColumns = `repeat(${cols}, auto)`;
+                gridEl.innerHTML = ""; // clear any previous cells
+
+                for (let r = 0; r < rows; r++) {
+                    for (let c = 0; c < cols; c++) {
+                        const d = document.createElement("div");
+                        d.className = "cell";
+                        d.dataset.row = r;
+                        d.dataset.col = c;
+                        gridEl.appendChild(d);
+                    }
+                }
+            }
+
+            /* Paint the board that the server returns (a string with '\n') */
+            function paintBoard(boardString) {
+                const cells = document.querySelectorAll(".cell");
+                const rows = boardString.trim().split("\n");
+                let i = 0;
+                rows.forEach((row) => {
+                    row.split("").forEach((ch) => {
+                        const cell = cells[i++];
+                        if (ch === "*") cell.classList.add("alive");
+                        else cell.classList.remove("alive");
+                    });
+                });
+            }
+
+            /* --------------------------------------------------------------
+   AJAX helpers – all communication goes through the backend
+   -------------------------------------------------------------- */
+            async function fetchBoard() {
+                const resp = await fetch("/board");
+                const data = await resp.json();
+                genEl.textContent = data.generation;
+                paintBoard(data.board);
+            }
+
+            /* One tick */
+            async function step() {
+                const resp = await fetch("/step", { method: "POST" });
+                const data = await resp.json();
+                genEl.textContent = data.generation;
+                paintBoard(data.board);
+            }
+
+            /* Fresh random board – you can pass a density if you want */
+            async function randomise() {
+                const resp = await fetch("/random", { method: "POST" });
+                const data = await resp.json();
+                genEl.textContent = data.generation;
+                paintBoard(data.board);
+            }
+
+            /* --------------------------------------------------------------
+   Wire the buttons
+   -------------------------------------------------------------- */
+            document.getElementById("stepBtn").addEventListener("click", step);
+            document
+                .getElementById("randomBtn")
+                .addEventListener("click", randomise);
+
+            /* --------------------------------------------------------------
+   First load – ask the server for the current board and build
+   the grid with the exact dimensions it gave us.
+   -------------------------------------------------------------- */
+            (async () => {
+                const resp = await fetch("/board");
+                const data = await resp.json();
+
+                // The board string tells us the exact rows/cols (so UI stays in sync)
+                const rows = data.board.split("\n").length;
+                const cols = data.board.split("\n")[0].length;
+
+                buildGrid(rows, cols); // create the right‑sized grid once
+                genEl.textContent = data.generation;
+                paintBoard(data.board);
+            })();
+        </script>
+    </body>
+</html>
