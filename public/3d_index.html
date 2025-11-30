@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>3D Conway's Torus</title>
+        <style>
+            body {
+                margin: 0;
+                overflow: hidden;
+                background-color: #050505;
+                color: #fff;
+                font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+            }
+
+            canvas {
+                display: block;
+                cursor: move;
+            }
+
+            #ui-layer {
+                position: absolute;
+                bottom: 20px;
+                left: 50%;
+                transform: translateX(-50%);
+                display: flex;
+                gap: 10px;
+                background: rgba(20, 20, 20, 0.8);
+                padding: 15px 25px;
+                border-radius: 30px;
+                border: 1px solid #333;
+                backdrop-filter: blur(5px);
+                box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+                z-index: 10;
+            }
+
+            button {
+                background: #2a2a2a;
+                color: #fff;
+                border: 1px solid #444;
+                padding: 8px 16px;
+                border-radius: 20px;
+                cursor: pointer;
+                font-size: 14px;
+                font-weight: 600;
+                transition: all 0.2s;
+                text-transform: uppercase;
+                letter-spacing: 1px;
+                min-width: 80px;
+            }
+
+            button:hover {
+                background: #444;
+                border-color: #666;
+            }
+
+            button.primary {
+                background: #00d2ff;
+                color: #000;
+                border: none;
+            }
+
+            button.primary:hover {
+                background: #33e0ff;
+                box-shadow: 0 0 15px rgba(0, 210, 255, 0.4);
+            }
+
+            button.active {
+                background: #ff4757;
+                color: white;
+                box-shadow: 0 0 15px rgba(255, 71, 87, 0.4);
+            }
+
+            #stats {
+                position: absolute;
+                top: 20px;
+                left: 20px;
+                font-family: monospace;
+                color: #00d2ff;
+                background: rgba(0, 0, 0, 0.5);
+                padding: 10px;
+                border-radius: 5px;
+                pointer-events: none;
+            }
+
+            .loading {
+                position: absolute;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                font-size: 24px;
+                color: #666;
+                pointer-events: none;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="stats">
+            Generation: <span id="gen-count">0</span><br />
+            Status: <span id="status-text">Idle</span>
+        </div>
+
+        <div class="loading" id="loading">Connecting to Engine...</div>
+
+        <canvas id="world"></canvas>
+
+        <div id="ui-layer">
+            <button id="btn-toggle" class="primary">Start</button>
+            <button id="btn-step">Step</button>
+            <button id="btn-reset">Random</button>
+        </div>
+
+        <script>
+            // --- Configuration ---
+            const CONFIG = {
+                majorRadius: 200, // Distance from center of tube to center of torus
+                minorRadius: 80, // Radius of the tube itself
+                focalLength: 800, // Camera focal length
+                colorStart: [0, 210, 255], // RGB for front cells
+                colorEnd: [20, 20, 60], // RGB for back cells
+                fetchInterval: 100, // ms between server calls when playing
+            };
+
+            // --- State ---
+            let state = {
+                board: [],
+                rows: 0,
+                cols: 0,
+                generation: 0,
+                isPlaying: false,
+                rotation: { x: 1.0, y: 0.5 },
+                isDragging: false,
+                lastMouse: { x: 0, y: 0 },
+                points: [], // Calculated 3D points
+            };
+
+            // --- DOM Elements ---
+            const canvas = document.getElementById("world");
+            const ctx = canvas.getContext("2d");
+            const elGen = document.getElementById("gen-count");
+            const elStatus = document.getElementById("status-text");
+            const btnToggle = document.getElementById("btn-toggle");
+            const loadingMsg = document.getElementById("loading");
+
+            // --- 3D Math Helpers ---
+
+            // Project 3D (x,y,z) to 2D (x,y,scale)
+            function project(x, y, z, cx, cy) {
+                const scale =
+                    CONFIG.focalLength / (CONFIG.focalLength + z + 400); // +400 pushes object back
+                return {
+                    x: cx + x * scale,
+                    y: cy + y * scale,
+                    scale: scale,
+                    z: z, // Keep Z for sorting
+                };
+            }
+
+            function rotateX(y, z, angle) {
+                const cos = Math.cos(angle);
+                const sin = Math.sin(angle);
+                return {
+                    y: y * cos - z * sin,
+                    z: y * sin + z * cos,
+                };
+            }
+
+            function rotateY(x, z, angle) {
+                const cos = Math.cos(angle);
+                const sin = Math.sin(angle);
+                return {
+                    x: x * cos - z * sin,
+                    z: x * sin + z * cos,
+                };
+            }
+
+            // --- Core Logic ---
+
+            // Fetch initial state
+            async function init() {
+                resize();
+                try {
+                    const res = await fetch("/board");
+                    const data = await res.json();
+                    parseBoard(data.board, data.generation);
+                    loadingMsg.style.display = "none";
+                    render(); // Start animation loop
+                } catch (e) {
+                    loadingMsg.textContent =
+                        "Error connecting to Sinatra backend.";
+                    console.error(e);
+                }
+            }
+
+            // Parse string board from Ruby into coordinate array
+            function parseBoard(boardStr, generation) {
+                state.generation = generation;
+                elGen.textContent = generation;
+
+                const lines = boardStr.split("\n");
+                state.rows = lines.length;
+                state.cols = lines[0] ? lines[0].length : 0;
+
+                // Rebuild points array only based on alive cells
+                state.points = [];
+
+                for (let r = 0; r < state.rows; r++) {
+                    for (let c = 0; c < state.cols; c++) {
+                        if (lines[r][c] === "*") {
+                            // Calculate Torus Coordinates
+                            // u: angle around the tube (minor)
+                            // v: angle around the center (major)
+
+                            const u = (r / state.rows) * Math.PI * 2;
+                            const v = (c / state.cols) * Math.PI * 2;
+
+                            // Torus Parametric Equation
+                            // x = (R + r * cos(u)) * cos(v)
+                            // y = (R + r * cos(u)) * sin(v)
+                            // z = r * sin(u)
+
+                            const x =
+                                (CONFIG.majorRadius +
+                                    CONFIG.minorRadius * Math.cos(u)) *
+                                Math.cos(v);
+                            const y =
+                                (CONFIG.majorRadius +
+                                    CONFIG.minorRadius * Math.cos(u)) *
+                                Math.sin(v);
+                            const z = CONFIG.minorRadius * Math.sin(u);
+
+                            state.points.push({ x, y, z });
+                        }
+                    }
+                }
+            }
+
+            // --- API Interaction ---
+
+            async function step() {
+                try {
+                    const res = await fetch("/step", { method: "POST" });
+                    const data = await res.json();
+                    parseBoard(data.board, data.generation);
+                } catch (e) {
+                    console.error(e);
+                }
+            }
+
+            async function randomize() {
+                try {
+                    // Ensure we keep reasonable dimensions for the visual
+                    const res = await fetch("/random?rows=30&cols=50", {
+                        method: "POST",
+                    });
+                    const data = await res.json();
+                    parseBoard(data.board, data.generation);
+                } catch (e) {
+                    console.error(e);
+                }
+            }
+
+            // Game Loop Helper
+            let intervalId = null;
+            function togglePlay() {
+                state.isPlaying = !state.isPlaying;
+
+                if (state.isPlaying) {
+                    btnToggle.textContent = "Stop";
+                    btnToggle.classList.add("active");
+                    elStatus.textContent = "Evolving";
+
+                    // We use setInterval for logic updates (Step)
+                    // distinct from requestAnimationFrame for Rendering
+                    step(); // Immediate step
+                    intervalId = setInterval(step, CONFIG.fetchInterval);
+                } else {
+                    btnToggle.textContent = "Start";
+                    btnToggle.classList.remove("active");
+                    elStatus.textContent = "Paused";
+                    clearInterval(intervalId);
+                }
+            }
+
+            // --- Rendering ---
+
+            function render() {
+                const width = canvas.width;
+                const height = canvas.height;
+                const cx = width / 2;
+                const cy = height / 2;
+
+                // Clear Background
+                ctx.fillStyle = "#050505";
+                ctx.fillRect(0, 0, width, height);
+
+                // Transform Points
+                const projectedPoints = [];
+
+                for (let p of state.points) {
+                    // 1. Rotate Y
+                    let r1 = rotateY(p.x, p.z, state.rotation.y);
+                    let x_r1 = r1.x;
+                    let z_r1 = r1.z;
+                    let y_r1 = p.y;
+
+                    // 2. Rotate X
+                    let r2 = rotateX(y_r1, z_r1, state.rotation.x);
+                    let y_final = r2.y;
+                    let z_final = r2.z;
+                    let x_final = x_r1;
+
+                    // 3. Project
+                    let proj = project(x_final, y_final, z_final, cx, cy);
+
+                    projectedPoints.push(proj);
+                }
+
+                // Sort by Z (Painter's Algorithm) - draw furthest first
+                projectedPoints.sort((a, b) => a.z - b.z);
+
+                // Draw
+                for (let p of projectedPoints) {
+                    // Calculate opacity and size based on depth
+                    // z goes from roughly -300 (front) to 300 (back)
+                    // We want front to be bright/large, back to be dim/small
+
+                    // Normalized depth factor (0 to 1 approx)
+                    // Actually z is roughly -(R+r) to +(R+r)
+                    // Let's say range is -300 to 300
+                    const depth = (p.z + 300) / 600;
+                    const alpha = Math.max(0.1, 1 - depth);
+
+                    const radius = Math.max(1, 4 * p.scale);
+
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+
+                    // Color interpolation
+                    // Start Color (Bright Cyan) to End Color (Dark Blue)
+                    // Simpler: Just use HSLA
+                    // Front = Cyan (190), Back = Dark Blue (240)
+                    const hue = 190 + depth * 50;
+                    const light = 60 - depth * 40;
+
+                    ctx.fillStyle = `hsla(${hue}, 100%, ${light}%, ${alpha})`;
+                    ctx.fill();
+                }
+
+                requestAnimationFrame(render);
+            }
+
+            // --- Interaction Listeners ---
+
+            // Resize
+            function resize() {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+            }
+            window.addEventListener("resize", resize);
+
+            // Controls
+            btnToggle.addEventListener("click", togglePlay);
+
+            document
+                .getElementById("btn-step")
+                .addEventListener("click", () => {
+                    if (state.isPlaying) togglePlay(); // Pause if playing
+                    step();
+                });
+
+            document
+                .getElementById("btn-reset")
+                .addEventListener("click", () => {
+                    randomize();
+                });
+
+            // Mouse Drag to Rotate
+            canvas.addEventListener("mousedown", (e) => {
+                state.isDragging = true;
+                state.lastMouse = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener(
+                "mouseup",
+                () => (state.isDragging = false),
+            );
+
+            window.addEventListener("mousemove", (e) => {
+                if (!state.isDragging) return;
+
+                const dx = e.clientX - state.lastMouse.x;
+                const dy = e.clientY - state.lastMouse.y;
+
+                // Update angles
+                state.rotation.y += dx * 0.01;
+                state.rotation.x += dy * 0.01;
+
+                state.lastMouse = { x: e.clientX, y: e.clientY };
+            });
+
+            // Touch support for mobile
+            canvas.addEventListener(
+                "touchstart",
+                (e) => {
+                    state.isDragging = true;
+                    state.lastMouse = {
+                        x: e.touches[0].clientX,
+                        y: e.touches[0].clientY,
+                    };
+                },
+                { passive: false },
+            );
+
+            window.addEventListener(
+                "touchend",
+                () => (state.isDragging = false),
+            );
+
+            window.addEventListener(
+                "touchmove",
+                (e) => {
+                    if (!state.isDragging) return;
+                    e.preventDefault();
+                    const dx = e.touches[0].clientX - state.lastMouse.x;
+                    const dy = e.touches[0].clientY - state.lastMouse.y;
+                    state.rotation.y += dx * 0.01;
+                    state.rotation.x += dy * 0.01;
+                    state.lastMouse = {
+                        x: e.touches[0].clientX,
+                        y: e.touches[0].clientY,
+                    };
+                },
+                { passive: false },
+            );
+
+            // Start
+            init();
+        </script>
+    </body>
+</html>

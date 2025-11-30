@@ -7,9 +7,15 @@ require_relative './life_engine'
 # --------------------------------------------------------------
 ENGINE = LifeEngine.new   # starts with a random board (30×50, 30% alive)
 
-# --------------------------------------------------------------
-# Routes
-# --------------------------------------------------------------
+set :public_folder, File.expand_path('public', __dir__)
+
+get '/' do
+  send_file File.join(settings.public_folder, 'index.html')
+end
+
+get '/3d' do
+  send_file File.join(settings.public_folder, '3d_index.html')
+end
 
 get '/board' do
   json_body(board: ENGINE.as_string, generation: ENGINE.generation_number)
@@ -41,11 +47,6 @@ helpers do
     content_type :json
     obj.to_json
   end
-end
-set :public_folder, File.expand_path('public', __dir__)
-
-get '/' do
-  send_file File.join(settings.public_folder, 'index.html')
 end
 
 error do
