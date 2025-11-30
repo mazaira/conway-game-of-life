@@ -1,11 +1,31 @@
-This is an implementation of Conway's Game of Life built in Sinatra.  
+## 👾 Conway's Game of Life: A Sinatra Implementation
+This project is an implementation of Conway's Game of Life, built using the Sinatra framework.
 
-The system simulates given a randomized start point, how an ecosystem evolves based on a set of rules. These rules are:
-• Any live cell with < 2 live neighbours → dies (underpopulation).
-• Any live cell with 2 or 3 live neighbours → stays alive.
-• Any live cell with > 3 live neighbours → dies (overpopulation).
-• Any dead cell with exactly 3 live neighbours → becomes alive (reproduction).
+The system simulates how an ecosystem evolves based on a set of simple, local rules, starting from a randomized initial state.
 
-It's been built within a Toroidal board both in 2d and 3d. The 3d version is an endless donut where all the cells are connected. 
+### 🧬 Rules of Evolution
+The simulation adheres to the following four fundamental rules:
 
-The 2d version is the default index. The 3d version can be found under /3d
+* Underpopulation: Any live cell with fewer than two live neighbours dies.
+* Survival: Any live cell with two or three live neighbours stays alive for the next generation.
+* Overpopulation: Any live cell with more than three live neighbours dies.
+* Reproduction: Any dead cell with exactly three live neighbours becomes a live cell.
+
+### 🌐 Toroidal Board Structure
+The game is implemented on a Toroidal board (meaning the grid wraps around on all edges), with both 2D and 3D versions available.
+
+**2D Board**\
+The 2D version is the default index page of the application.
+
+**3D Toroidal Board**  
+The 3D version simulates an endless donut where all cells are connected. It can be accessed via the `/3d` route.
+
+## Installation
+There are no external dependencies other than **Sinatra** itself.
+```
+gem install sinatra
+```
+To run it just:
+```
+ruby app.rb
+```
